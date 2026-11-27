@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1
+# Hevy MCP server for the Proxmox "mcp" LXC, same pattern as heb-mcp and paprika-mcp:
+# build the upstream stdio server, then serve it as Streamable HTTP on :8000/mcp with supergateway.
+# hevy-auth (mcp-auth-proxy, GitHub sign-in) sits in front of it, and cloudflared publishes hevy-auth.
+
+FROM node:24-alpine AS build
+WORKDIR /app
+# .dockerignore (upstream) only lets the package sources and lockfile through.
+COPY . .
+# corepack picks the pnpm version from package.json's "packageManager" field.
+RUN corepack enable \
+ && pnpm install --frozen-lockfile \
+ && pnpm --filter hevy-mcp run build:standalone
+
+FROM node:24-alpine
+# HEVY_MCP_TELEMETRY=0 turns off upstream's error/usage reporting (Sentry + otel.chrisdoc.dev),
+# so nothing leaves the LXC except calls to api.hevyapp.com.
+ENV NODE_ENV=production \
+    HEVY_MCP_TELEMETRY=0
+WORKDIR /app
+RUN npm install -g supergateway
+COPY --from=build --chown=node:node /app/packages/node/dist/standalone.mjs ./standalone.mjs
+USER node
+EXPOSE 8000
+# HEVY_API_KEY comes from /opt/mcp/.env via docker-compose.yml.
+CMD ["supergateway", "--stdio", "node /app/standalone.mjs", "--outputTransport", "streamableHttp", "--stateful", "--sessionTimeout", "3600000", "--port", "8000"]

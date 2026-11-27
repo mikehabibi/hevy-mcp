@@ -1,0 +1,9 @@
+[Unit]
+Description=Deploy new commits of mikehabibi/hevy-mcp to the mcp LXC
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mcp/hevy
+ExecStart=/bin/bash /opt/mcp/hevy/deploy/update.sh

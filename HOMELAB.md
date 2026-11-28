@@ -19,39 +19,50 @@ The Cloudflare side is already in place: the `proxmox-mcp` tunnel routes `hevy-m
 
 ## One-time setup
 
-### 1. Hevy API key (needs Hevy Pro)
-hevy.com → Settings → Developer (`https://hevy.com/settings?developer`) → generate a key. You'll paste it into `.env` on the LXC only.
+Every command below runs on the LXC as root unless the step says otherwise. Paths: compose file `/opt/mcp/docker-compose.yml`, this repo `/opt/mcp/hevy-mcp`.
 
-### 2. GitHub OAuth app
+### Step 1. Get a Hevy API key (in a browser; needs Hevy Pro)
+Go to `https://hevy.com/settings?developer` and generate a key. It only ever goes into `/opt/mcp/.env`.
+
+### Step 2. Create the GitHub OAuth app (in a browser)
 github.com → Settings → Developer settings → **OAuth Apps** → New OAuth App:
 
 | Field | Value |
 | --- | --- |
 | Application name | `Hevy MCP (homelab)` |
 | Homepage URL | `https://hevy-mcp.mikehabibi.com` |
-| Authorization callback URL | `https://hevy-mcp.mikehabibi.com/.auth/github/callback` |
+| Redirect / callback URL | `https://hevy-mcp.mikehabibi.com/.auth/github/callback` |
+| Allow wildcard matching, Enable Device Flow, Expire user access tokens | all unchecked |
 
-Copy the Client ID, then generate and copy a client secret.
+Click **Register application**, copy the Client ID, then **Generate a new client secret** and copy it.
 
-### 3. Clone and configure (on the LXC)
+### Step 3. Clone this repo
 ```bash
 cd /opt/mcp
 git clone https://github.com/mikehabibi/hevy-mcp.git hevy-mcp
-nano .env        # add the three lines below
 ```
+Already cloned? Update it instead: `git -C /opt/mcp/hevy-mcp pull`
+
+### Step 4. Add the secrets to `.env`
+```bash
+nano /opt/mcp/.env
+```
+Add these three lines with your values from Steps 1 and 2:
 ```bash
 HEVY_API_KEY=your-hevy-api-key
 HEVY_GH_CLIENT_ID=Ov23li...
 HEVY_GH_CLIENT_SECRET=...
 ```
 
-### 4. Add to `/opt/mcp/docker-compose.yml`
+### Step 5. Back up the compose file and open it
 ```bash
 cd /opt/mcp
-cp docker-compose.yml docker-compose.yml.bak   # backup
+cp docker-compose.yml docker-compose.yml.bak
 nano docker-compose.yml
 ```
-**a.** Paste these two services just above the `  cloudflared:` line, indented two spaces like the others. `hevy-auth` mirrors `paprika-auth`; if yours has extra lines, copy them over with "paprika" changed to "hevy".
+
+### Step 6. Add the two Hevy services
+Paste this just above the `  cloudflared:` line, indented two spaces like the other services. `hevy-auth` mirrors `paprika-auth`; if yours has extra lines, copy them over with "paprika" changed to "hevy".
 ```yaml
   hevy-server:
     build: { context: ./hevy-mcp, dockerfile: Dockerfile.cloud }
@@ -59,7 +70,6 @@ nano docker-compose.yml
     environment:
       HEVY_API_KEY: ${HEVY_API_KEY}
       HEVY_MCP_TELEMETRY: "0"
-    # ports: ["8003:8000"]     # uncomment only to test on the LAN with MCP Inspector
 
   hevy-auth:
     image: ghcr.io/sigbit/mcp-auth-proxy:latest
@@ -75,36 +85,54 @@ nano docker-compose.yml
       GITHUB_ALLOWED_USERS: ${GITHUB_ALLOWED_USERS}
     command: ["http://hevy-server:8000"]
     volumes: [hevy-auth-data:/data]
+
 ```
-**b.** In the `cloudflared` block, add `hevy-auth`:
+
+### Step 7. Add `hevy-auth` to cloudflared
+In the `cloudflared` service, change its `depends_on` line to:
 ```yaml
     depends_on: [heb-auth, paprika-auth, hevy-auth]
 ```
-**c.** In the top-level `volumes:` section at the bottom, add:
+
+### Step 8. Add the volume, then save
+In the top-level `volumes:` section at the bottom of the file, add:
 ```yaml
   hevy-auth-data:
 ```
-Save (Ctrl+O, Enter, Ctrl+X), then check:
-```bash
-docker compose config -q && echo OK      # only "OK" if the file is valid
-docker compose config --services         # now includes hevy-server and hevy-auth
-grep -c '^HEVY_' .env                    # 3
-```
-An error from `config -q` is almost always indentation. To undo: `cp docker-compose.yml.bak docker-compose.yml`.
+Save and exit: Ctrl+O, Enter, Ctrl+X.
 
-### 5. Build, start, and turn on auto-updates
-These touch only the Hevy services; HEB and Paprika aren't rebuilt or restarted.
+### Step 9. Check the compose file
 ```bash
 cd /opt/mcp
-bash hevy-mcp/deploy/install-autoupdate.sh     # builds and starts hevy-server, then installs the 5-minute timer
-docker compose up -d hevy-auth cloudflared     # starts the GitHub sign-in in front of it
-docker compose ps                              # hevy-server and hevy-auth "Up"; HEB/Paprika CREATED times unchanged
-curl -si https://hevy-mcp.mikehabibi.com/mcp | head -1   # expect 401: the sign-in is in front
+docker compose config -q && echo OK      # only "OK" if the file is valid
+docker compose config --services         # includes hevy-server and hevy-auth
+grep -c '^HEVY_' .env                    # 3
 ```
-The first build takes a few minutes. To preview the second command first: `docker compose up -d --dry-run hevy-auth cloudflared`.
+An error from `config -q` is almost always indentation. To start over: `cp docker-compose.yml.bak docker-compose.yml`, then repeat Steps 5–8.
 
-### 6. Connect Claude
-claude.ai → Customize → Connectors → **Add custom connector**: name `Hevy (homelab)`, URL `https://hevy-mcp.mikehabibi.com/mcp`. Connect → Sign in with GitHub → approve. Duet picks it up automatically.
+### Step 10. Build and start the Hevy server, and turn on auto-updates
+```bash
+cd /opt/mcp
+bash hevy-mcp/deploy/install-autoupdate.sh
+```
+The first build takes a few minutes. It ends by listing the `hevy-mcp-update.timer` schedule. Only `hevy-server` is built; HEB and Paprika aren't touched.
+
+### Step 11. Start the GitHub sign-in in front of it
+```bash
+cd /opt/mcp
+docker compose up -d hevy-auth cloudflared
+```
+This creates `hevy-auth` and builds nothing. (Preview it first with `docker compose up -d --dry-run hevy-auth cloudflared`.)
+
+### Step 12. Verify
+```bash
+cd /opt/mcp
+docker compose ps                                          # hevy-server and hevy-auth "Up"; HEB/Paprika CREATED times unchanged
+curl -si https://hevy-mcp.mikehabibi.com/mcp | head -1     # expect HTTP 401: the sign-in is in front
+```
+
+### Step 13. Connect Claude (in a browser)
+claude.ai → Customize → Connectors → **Add custom connector**: name `Hevy (homelab)`, URL `https://hevy-mcp.mikehabibi.com/mcp`. Click Connect → Sign in with GitHub → approve. Duet picks it up automatically.
 
 Suggested tool permissions: **Allow** the `get-*` and `search-*` tools; **Ask** for `create-*`, `update-*` and `replace-workout-exercises` (the Hevy API has no deletes); **Block** `feedback` (it files a report with the upstream project).
 

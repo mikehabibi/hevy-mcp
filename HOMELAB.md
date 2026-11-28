@@ -36,7 +36,7 @@ Copy the Client ID, then generate and copy a client secret.
 ### 3. Clone and configure (on the LXC)
 ```bash
 cd /opt/mcp
-git clone https://github.com/mikehabibi/hevy-mcp.git hevy
+git clone https://github.com/mikehabibi/hevy-mcp.git hevy-mcp
 nano .env        # add the three lines below
 ```
 ```bash
@@ -46,10 +46,15 @@ HEVY_GH_CLIENT_SECRET=...
 ```
 
 ### 4. Add to `/opt/mcp/docker-compose.yml`
-Under `services:` (the `hevy-auth` block mirrors `paprika-auth`):
+```bash
+cd /opt/mcp
+cp docker-compose.yml docker-compose.yml.bak   # backup
+nano docker-compose.yml
+```
+**a.** Paste these two services just above the `  cloudflared:` line, indented two spaces like the others. `hevy-auth` mirrors `paprika-auth`; if yours has extra lines, copy them over with "paprika" changed to "hevy".
 ```yaml
   hevy-server:
-    build: { context: ./hevy, dockerfile: Dockerfile.cloud }
+    build: { context: ./hevy-mcp, dockerfile: Dockerfile.cloud }
     restart: unless-stopped
     environment:
       HEVY_API_KEY: ${HEVY_API_KEY}
@@ -71,17 +76,32 @@ Under `services:` (the `hevy-auth` block mirrors `paprika-auth`):
     command: ["http://hevy-server:8000"]
     volumes: [hevy-auth-data:/data]
 ```
-Add `hevy-auth` to cloudflared's `depends_on`, and `hevy-auth-data:` under the top-level `volumes:`.
+**b.** In the `cloudflared` block, add `hevy-auth`:
+```yaml
+    depends_on: [heb-auth, paprika-auth, hevy-auth]
+```
+**c.** In the top-level `volumes:` section at the bottom, add:
+```yaml
+  hevy-auth-data:
+```
+Save (Ctrl+O, Enter, Ctrl+X), then check:
+```bash
+docker compose config -q && echo OK      # only "OK" if the file is valid
+docker compose config --services         # now includes hevy-server and hevy-auth
+grep -c '^HEVY_' .env                    # 3
+```
+An error from `config -q` is almost always indentation. To undo: `cp docker-compose.yml.bak docker-compose.yml`.
 
 ### 5. Build, start, and turn on auto-updates
+These touch only the Hevy services; HEB and Paprika aren't rebuilt or restarted.
 ```bash
 cd /opt/mcp
-docker compose config -q                       # prints nothing if the file is valid
-bash hevy/deploy/install-autoupdate.sh         # builds and starts hevy-server, then installs the timer
-docker compose up -d hevy-auth cloudflared
-docker compose ps hevy-server hevy-auth        # both "Up"
+bash hevy-mcp/deploy/install-autoupdate.sh     # builds and starts hevy-server, then installs the 5-minute timer
+docker compose up -d hevy-auth cloudflared     # starts the GitHub sign-in in front of it
+docker compose ps                              # hevy-server and hevy-auth "Up"; HEB/Paprika CREATED times unchanged
 curl -si https://hevy-mcp.mikehabibi.com/mcp | head -1   # expect 401: the sign-in is in front
 ```
+The first build takes a few minutes. To preview the second command first: `docker compose up -d --dry-run hevy-auth cloudflared`.
 
 ### 6. Connect Claude
 claude.ai → Customize → Connectors → **Add custom connector**: name `Hevy (homelab)`, URL `https://hevy-mcp.mikehabibi.com/mcp`. Connect → Sign in with GitHub → approve. Duet picks it up automatically.
@@ -93,7 +113,7 @@ Suggested tool permissions: **Allow** the `get-*` and `search-*` tools; **Ask** 
 - **Ship a change:** push to `main` on this fork. The LXC deploys it within about 5 minutes.
 - **Pick up upstream releases:** click **Sync fork** on the GitHub repo page; the LXC deploys it like any other commit. This is manual on purpose, so new upstream code never reaches the server holding your Hevy key without you choosing it.
 - **Check deploys:** `journalctl -u hevy-mcp-update -n 20`
-- **Deploy now:** `systemctl start hevy-mcp-update`, or `bash /opt/mcp/hevy/deploy/update.sh --force` to rebuild even with no new commit.
+- **Deploy now:** `systemctl start hevy-mcp-update`, or `bash /opt/mcp/hevy-mcp/deploy/update.sh --force` to rebuild even with no new commit.
 - **Logs:** `docker compose -f /opt/mcp/docker-compose.yml logs --tail 30 hevy-server hevy-auth`
 
 GitHub Actions stays disabled on this fork: the upstream workflows publish npm packages and deploy the hosted Cloudflare Worker, and none of that applies here.

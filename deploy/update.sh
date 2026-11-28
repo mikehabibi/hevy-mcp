@@ -8,7 +8,7 @@ set -euo pipefail
 
 main() {
   local repo compose state before after deployed
-  repo="$(cd "$(dirname "$0")/.." && pwd)"   # /opt/mcp/hevy
+  repo="$(cd "$(dirname "$0")/.." && pwd)"   # /opt/mcp/hevy-mcp
   compose="$(dirname "$repo")"              # /opt/mcp
   state="$repo/.git/deployed-sha"
 
